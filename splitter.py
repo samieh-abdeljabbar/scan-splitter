@@ -102,6 +102,26 @@ def group(pages: list[int], cuts: set[int]) -> list[list[int]]:
     return documents
 
 
+def move_page(pages: list[int], cuts: set[int], src: int, dst: int) -> tuple[list[int], set[int]]:
+    """Moves pages[src] so it sits before the page now at position dst
+    (dst == len(pages) means the end). Returns new (pages, cuts).
+
+    Cuts follow the pages that start files, not fixed positions: the moved page
+    joins the file it lands in, and if it was the first page of a file, the page
+    after it becomes that file's first page.
+    """
+    if not 0 <= src < len(pages) or not 0 <= dst <= len(pages) or dst in (src, src + 1):
+        return list(pages), set(cuts)
+    starters = {pages[k] for k in cuts}
+    if src in cuts and src + 1 < len(pages):
+        starters.add(pages[src + 1])  # the file it started keeps its boundary
+    starters.discard(pages[src])
+    new_pages = list(pages)
+    moved = new_pages.pop(src)
+    new_pages.insert(dst - 1 if dst > src else dst, moved)
+    return new_pages, {k for k, p in enumerate(new_pages) if k > 0 and p in starters}
+
+
 def next_number(out_dir: Path, today: str) -> int:
     """Next number for today's files. Starts at 1 each day, never reuses a number that day."""
     counter_file = out_dir / ".last_number"

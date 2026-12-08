@@ -50,6 +50,12 @@ class ReviewWindow:
         self.preview_zoom = 1.0  # 1.0 = whole page fits the preview area
         self.preview_image: tk.PhotoImage | None = None
         self.preview_job = None
+        self.original_order = list(self.pages)
+        self.press: tuple[int, int, int] | None = None  # page pressed on, and where (x, y)
+        self.dragging = False
+        self.drag_xy = (0, 0)
+        self.drop_at: int | None = None
+        self.scroll_job = None
         self.set_thumb_size(170)
 
         self.win = tk.Toplevel(root)
@@ -67,7 +73,9 @@ class ReviewWindow:
 
         hint = ("Click the line between two pages to cut there (click again to undo).  "
                 "Click a page to preview it on the right.  "
-                "Keys: arrows = move, C = cut before selected page, Ctrl + wheel = zoom.")
+                "Drag a page to move it to a different place.  "
+                "Keys: arrows = select, Ctrl + arrows = move page, C = cut before selected page, "
+                "Ctrl + wheel = zoom.")
         if self.separators_found:
             hint += "  Cuts from printed separator sheets are already marked."
         tk.Label(self.win, text=hint, bg=BG, fg="#444", font=(FONT, 10), anchor="w").pack(
@@ -86,6 +94,8 @@ class ReviewWindow:
                   padx=10, pady=4).pack(side="left")
         tk.Button(bottom, text="Clear all cuts", command=self.clear_cuts, font=(FONT, 10),
                   padx=10, pady=4).pack(side="left", padx=10)
+        tk.Button(bottom, text="Reset page order", command=self.reset_order, font=(FONT, 10),
+                  padx=10, pady=4).pack(side="left")
         tk.Label(bottom, text="Thumbnail size", bg=BG, font=(FONT, 10)).pack(side="left", padx=(20, 4))
         self.size_slider = tk.Scale(bottom, from_=110, to=420, orient="horizontal", showvalue=False,
                                     length=int(180 * self.scale), bg=BG, highlightthickness=0)
@@ -129,6 +139,8 @@ class ReviewWindow:
 
         self.canvas.bind("<Configure>", lambda e: self.draw())
         self.canvas.bind("<Button-1>", self.on_click)
+        self.canvas.bind("<B1-Motion>", self.on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self.on_drop)
         self.canvas.bind("<Motion>", self.on_motion)
         self.canvas.bind("<Leave>", lambda e: self.set_hover(None))
         self.preview.bind("<Configure>", lambda e: self.schedule_preview())
@@ -141,6 +153,9 @@ class ReviewWindow:
         self.win.bind("<Right>", lambda e: self.select(self.selected + 1))
         self.win.bind("<Up>", lambda e: self.select(self.selected - self.cols))
         self.win.bind("<Down>", lambda e: self.select(self.selected + self.cols))
+        self.win.bind("<Control-Left>", lambda e: self.move_selected(-1))
+        self.win.bind("<Control-Right>", lambda e: self.move_selected(1))
+        self.win.bind("<Escape>", lambda e: self.end_drag())
         for key in ("c", "C", "<space>"):
             self.win.bind(key, lambda e: self.toggle_cut(self.selected))
         for key in ("<plus>", "<equal>", "<KP_Add>"):
@@ -332,6 +347,106 @@ class ReviewWindow:
             self.toggle_cut(k)
         else:
             self.select(k)
+            self.press = (k, event.x, event.y)  # may turn into a drag
+
+    # ---- dragging a page to a new place ---------------------------------
+    def on_drag(self, event) -> None:
+        if self.press is None:
+            return
+        if not self.dragging:
+            _, x0, y0 = self.press
+            if abs(event.x - x0) + abs(event.y - y0) < 8 * self.scale:
+                return  # still just a click
+            self.dragging = True
+            self.canvas.configure(cursor="fleur")
+        self.drag_xy = (event.x, event.y)
+        self.show_drop()
+        if self.scroll_job is None:
+            self.auto_scroll()
+
+    def show_drop(self) -> None:
+        """Works out where the dragged page would land and marks the spot with a line."""
+        c, n = self.canvas, len(self.pages)
+        x, y = c.canvasx(self.drag_xy[0]), c.canvasy(self.drag_xy[1])
+        col = min(self.cols - 1, max(0, int(x // self.cell_w)))
+        k = max(0, int(y // self.cell_h)) * self.cols + col
+        after = k >= n or x > col * self.cell_w + self.gap_w + self.pad + self.thumb_w / 2
+        k = min(k, n - 1)
+        self.drop_at = k + 1 if after else k
+        c.delete("drop")
+        src = self.press[0]
+        if self.drop_at in (src, src + 1):  # would not move
+            self.drop_at = None
+            return
+        cx, cy = self.cell_origin(k)
+        if not after:
+            line_x = cx + self.gap_w // 2
+        elif k % self.cols < self.cols - 1:
+            line_x = cx + self.cell_w + self.gap_w // 2
+        else:  # end of a row: no gap to the right, so hug the page edge
+            line_x = cx + self.cell_w - 3
+        top = cy + self.pad
+        c.create_line(line_x, top, line_x, top + self.thumb_h + 2 * self.pad + self.label_h,
+                      fill=SELECT_COLOR, width=max(5, int(6 * self.scale)), tags="drop")
+
+    def auto_scroll(self) -> None:
+        """While dragging near the top or bottom edge, scroll the thumbnails."""
+        self.scroll_job = None
+        if not self.dragging:
+            return
+        edge, y = int(40 * self.scale), self.drag_xy[1]
+        step = -1 if y < edge else 1 if y > self.canvas.winfo_height() - edge else 0
+        if step:
+            self.canvas.yview_scroll(step, "units")
+            self.show_drop()
+            self.scroll_job = self.win.after(120, self.auto_scroll)
+
+    def end_drag(self) -> tuple[int, int] | None:
+        """Stops any drag. Returns (from, to) if a page was being dropped somewhere new."""
+        result = None
+        if self.dragging and self.press and self.drop_at is not None:
+            result = (self.press[0], self.drop_at)
+        if self.scroll_job:
+            self.win.after_cancel(self.scroll_job)
+        self.press, self.dragging, self.drop_at, self.scroll_job = None, False, None, None
+        self.canvas.delete("drop")
+        self.canvas.configure(cursor="")
+        return result
+
+    def on_drop(self, event) -> None:
+        move = self.end_drag()
+        if move:
+            self.move(*move)
+
+    def move(self, src: int, dst: int) -> None:
+        """Moves page number `src` so it sits before the page now at `dst`."""
+        pages, cuts = splitter.move_page(self.pages, self.cuts, src, dst)
+        if pages == self.pages:
+            return
+        new = dst - 1 if dst > src else dst
+        self.thumbs.insert(new, self.thumbs.pop(src))
+        self.pages, self.cuts, self.selected = pages, cuts, new
+        self.draw()
+        self.scroll_to_selected()
+        self.draw_preview()
+
+    def move_selected(self, step: int) -> None:
+        self.move(self.selected, self.selected + (2 if step > 0 else -1))
+
+    def reset_order(self) -> None:
+        """Puts the pages back in scanned order. Pages that start a file still start one."""
+        if self.pages == self.original_order:
+            return
+        thumb_of = dict(zip(self.pages, self.thumbs))
+        starters = {self.pages[k] for k in self.cuts}
+        shown = self.pages[self.selected]
+        self.pages = list(self.original_order)
+        self.thumbs = [thumb_of[p] for p in self.pages]
+        self.cuts = {k for k, p in enumerate(self.pages) if k > 0 and p in starters}
+        self.selected = self.pages.index(shown)
+        self.draw()
+        self.scroll_to_selected()
+        self.draw_preview()
 
     def on_wheel(self, event) -> None:
         """The wheel scrolls whichever side the mouse is over."""
@@ -361,6 +476,8 @@ class ReviewWindow:
     def close(self) -> None:
         if self.preview_job:
             self.win.after_cancel(self.preview_job)
+        if self.scroll_job:
+            self.win.after_cancel(self.scroll_job)
         self.doc.close()
         self.win.destroy()
 

@@ -18,8 +18,9 @@ Windows will warn that the app is from an unknown publisher, because it is not c
 1. Put `SplitScans.exe` in the folder you want to scan into. The first time you run it, it creates what it needs there.
 2. Scan your stack of documents as one PDF into that folder (not into a subfolder).
 3. Double-click `SplitScans.exe`. It takes a few seconds to open.
-4. Click the line between two pages wherever a new document starts. Click it again to undo.
-5. Press **Split** (or Enter).
+4. If pages were scanned out of order, drag each one to where it belongs.
+5. Click the line between two pages wherever a new document starts. Click it again to undo.
+6. Press **Split** (or Enter).
 
 The separate files appear in `split_files`, named with the date and a running number, such as `2026-12-03_split_file_1.pdf`. The untouched scan is moved to `backup_of_scans`.
 
@@ -29,6 +30,8 @@ The separate files appear in `split_files`, named with the date and a running nu
 |---|---|
 | Cut before a page | Click the line to its left, or select the page and press `C` |
 | Preview a page | Click it, or move with the arrow keys |
+| Move a page | Drag it to its new place (a blue line shows where it will land; `Esc` cancels), or select it and press Ctrl + Left / Right |
+| Undo all moves | **Reset page order** |
 | Zoom the preview | `+` / `-` buttons or keys, or Ctrl + mouse wheel; `0` fits the page |
 | Move around a zoomed page | Drag it |
 | Bigger thumbnails | Slider at the bottom left |
